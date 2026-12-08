@@ -349,7 +349,19 @@ func (c *FutuClient) ModifyOrder(acc *trdcommon.TrdAcc, orderID string, price fl
 	return nil
 }
 
+// PlaceOrderOptions configures optional parameters when placing an order via FutuOpenD.
+type PlaceOrderOptions struct {
+	TimeInForce    trdcommon.TimeInForce
+	FillOutsideRTH bool
+}
+
 func (c *FutuClient) PlaceOrder(acc *trdcommon.TrdAcc, trdSide trdcommon.TrdSide, orderType trdcommon.OrderType, code string, qty float64, price float64, secMarket qotcommon.QotMarket, trdMarket trdcommon.TrdMarket, timeInForce trdcommon.TimeInForce) (string, uint64, error) {
+	return c.PlaceOrderWithOptions(acc, trdSide, orderType, code, qty, price, secMarket, trdMarket, PlaceOrderOptions{
+		TimeInForce: timeInForce,
+	})
+}
+
+func (c *FutuClient) PlaceOrderWithOptions(acc *trdcommon.TrdAcc, trdSide trdcommon.TrdSide, orderType trdcommon.OrderType, code string, qty float64, price float64, secMarket qotcommon.QotMarket, trdMarket trdcommon.TrdMarket, opts PlaceOrderOptions) (string, uint64, error) {
 	if c == nil || c.Conn == nil {
 		return "", 0, fmt.Errorf("futu client connection is nil")
 	}
@@ -358,20 +370,25 @@ func (c *FutuClient) PlaceOrder(acc *trdcommon.TrdAcc, trdSide trdcommon.TrdSide
 
 	side := int32(trdSide)
 	oType := int32(orderType)
-	sm := int32(secMarket)
-	tif := int32(timeInForce)
+	sm := int32(qotMarketToTrdSecMarket(secMarket))
+	tif := int32(opts.TimeInForce)
+	c2s := &trdplaceorder.C2S{
+		PacketID:    c.GeneratePacketID(),
+		Header:      header,
+		TrdSide:     &side,
+		OrderType:   &oType,
+		Code:        &code,
+		Qty:         &qty,
+		Price:       &price,
+		SecMarket:   &sm,
+		TimeInForce: &tif,
+	}
+	if opts.FillOutsideRTH {
+		fillOutside := true
+		c2s.FillOutsideRTH = &fillOutside
+	}
 	req := trdplaceorder.Request{
-		C2S: &trdplaceorder.C2S{
-			PacketID:    c.GeneratePacketID(),
-			Header:      header,
-			TrdSide:     &side,
-			OrderType:   &oType,
-			Code:        &code,
-			Qty:         &qty,
-			Price:       &price,
-			SecMarket:   &sm,
-			TimeInForce: &tif,
-		},
+		C2S: c2s,
 	}
 
 	sn := c.Conn.SendProto(TRD_PLACEORDER, &req)
@@ -398,6 +415,21 @@ func (c *FutuClient) PlaceOrder(acc *trdcommon.TrdAcc, trdSide trdcommon.TrdSide
 }
 
 // --- Helpers ---
+
+func qotMarketToTrdSecMarket(m qotcommon.QotMarket) trdcommon.TrdSecMarket {
+	switch m {
+	case qotcommon.QotMarket_QotMarket_HK_Security, qotcommon.QotMarket_QotMarket_HK_Future:
+		return trdcommon.TrdSecMarket_TrdSecMarket_HK
+	case qotcommon.QotMarket_QotMarket_US_Security:
+		return trdcommon.TrdSecMarket_TrdSecMarket_US
+	case qotcommon.QotMarket_QotMarket_CNSH_Security:
+		return trdcommon.TrdSecMarket_TrdSecMarket_CN_SH
+	case qotcommon.QotMarket_QotMarket_CNSZ_Security:
+		return trdcommon.TrdSecMarket_TrdSecMarket_CN_SZ
+	default:
+		return trdcommon.TrdSecMarket(m)
+	}
+}
 
 func (c *FutuClient) tradeHeaderForAccount(acc *trdcommon.TrdAcc, trdMarket trdcommon.TrdMarket) *trdcommon.TrdHeader {
 	trdEnv := acc.GetTrdEnv()
